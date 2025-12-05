@@ -37,9 +37,7 @@ class GRUDecoder(nn.Module):
         self.unfolder = torch.nn.Unfold(
             (self.kernelLen, 1), dilation=1, padding=0, stride=self.strideLen
         )
-        self.gaussianSmoother = GaussianSmoothing(
-            neural_dim, 20, self.gaussianSmoothWidth, dim=1
-        )
+        self.gaussianSmoother = GaussianSmoothing(neural_dim, 20, self.gaussianSmoothWidth, dim=1)
         self.dayWeights = torch.nn.Parameter(torch.randn(nDays, neural_dim, neural_dim))
         self.dayBias = torch.nn.Parameter(torch.zeros(nDays, 1, neural_dim))
 
@@ -62,7 +60,6 @@ class GRUDecoder(nn.Module):
             if "weight_ih" in name:
                 nn.init.xavier_uniform_(param)
 
-        # Input layers
         for x in range(nDays):
             setattr(self, "inpLayer" + str(x), nn.Linear(neural_dim, neural_dim))
 
@@ -72,11 +69,10 @@ class GRUDecoder(nn.Module):
                 thisLayer.weight + torch.eye(neural_dim)
             )
 
-        # rnn outputs
         if self.bidirectional:
             self.fc_decoder_out = nn.Linear(
                 hidden_dim * 2, n_classes + 1
-            )  # +1 for CTC blank
+            )
         else:
             self.fc_decoder_out = nn.Linear(hidden_dim, n_classes + 1)  # +1 for CTC blank
 
@@ -100,7 +96,6 @@ class GRUDecoder(nn.Module):
             (0, 2, 1),
         )
 
-        # apply RNN layer
         if self.bidirectional:
             h0 = torch.zeros(
                 self.layer_dim * 2,
@@ -118,6 +113,5 @@ class GRUDecoder(nn.Module):
 
         hid, _ = self.gru_decoder(stridedInputs, h0.detach())
 
-        # get seq
         seq_out = self.fc_decoder_out(hid)
         return seq_out

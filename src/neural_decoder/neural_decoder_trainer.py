@@ -8,6 +8,8 @@ import numpy as np
 import torch
 from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import DataLoader
+from torch.optim import AdamW
+import torch.nn.functional as F
 
 from .model import GRUDecoder
 from .dataset import SpeechDataset
@@ -84,13 +86,24 @@ def trainModel(args):
     ).to(device)
 
     loss_ctc = torch.nn.CTCLoss(blank=0, reduction="mean", zero_infinity=True)
-    optimizer = torch.optim.Adam(
+    entropy_weight = 0.1  # tune this (0.01, 0.05, 0.1)
+
+    optimizer = AdamW(
         model.parameters(),
-        lr=args["lrStart"],
+        lr=args['lrStart'],
         betas=(0.9, 0.999),
         eps=0.1,
-        weight_decay=args["l2_decay"],
+        weight_decay=args.get('l2_decay', 0.0)   # AdamW uses weight decay directly
     )
+
+    # optimizer = torch.optim.Adam(
+    #     model.parameters(),
+    #     lr=args["lrStart"],
+    #     betas=(0.9, 0.999),
+    #     eps=0.1,
+    #     weight_decay=args["l2_decay"],
+    # )
+
     scheduler = torch.optim.lr_scheduler.LinearLR(
         optimizer,
         start_factor=1.0,
@@ -125,15 +138,36 @@ def trainModel(args):
             )
 
         # Compute prediction error
+
+        ################### CONFIDENCE PENALIZED CTC #########################
+
         pred = model.forward(X, dayIdx)
 
-        loss = loss_ctc(
-            torch.permute(pred.log_softmax(2), [1, 0, 2]),
+        log_probs = pred.log_softmax(2)
+
+        input_lengths = ((X_len - model.kernelLen) / model.strideLen).to(torch.int32)
+        ctc_loss = loss_ctc(
+            log_probs.permute(1, 0, 2),  # [T, N, C]
             y,
-            ((X_len - model.kernelLen) / model.strideLen).to(torch.int32),
+            input_lengths,
             y_len,
         )
-        loss = torch.sum(loss)
+        
+        probs = log_probs.exp()
+        entropy_per_timestep = -(probs * log_probs).sum(dim=-1) 
+        entropy = entropy_per_timestep.mean()
+        loss = ctc_loss - entropy_weight * entropy
+
+        #######################################
+        # pred = model.forward(X, dayIdx)
+
+        # loss = loss_ctc(
+        #     torch.permute(pred.log_softmax(2), [1, 0, 2]),
+        #     y,
+        #     ((X_len - model.kernelLen) / model.strideLen).to(torch.int32),
+        #     y_len,
+        # )
+        # loss = torch.sum(loss)
 
         # Backpropagation
         optimizer.zero_grad()
